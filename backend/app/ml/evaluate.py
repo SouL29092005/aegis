@@ -34,3 +34,55 @@ def calculate_metrics(counts: dict[str, int]) -> tuple[float, float, float]:
     recall = counts["true_known"] / recall_denominator if recall_denominator else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     return precision, recall, f1
+
+
+def evaluate_manifest(manifest: Path, references_manifest: Path, model_dir: Path, threshold: float) -> dict[str, object]:
+    if not 0 <= threshold <= 1:
+        raise ValueError("Threshold must be between 0 and 1.")
+    settings = get_settings()
+    pipeline = FacePipeline(model_dir)
+    counts = {"true_known": 0, "false_known": 0, "false_unknown": 0, "true_unknown": 0}
+    reference_embeddings: dict[str, list[np.ndarray]] = {}
+    with references_manifest.open(newline="", encoding="utf-8") as file:
+        for row in csv.DictReader(file):
+            user_id = row["user_id"].strip()
+            if not user_id:
+                raise ValueError("Reference manifest user_id values must not be empty.")
+            image_path = (references_manifest.parent / row["image_path"]).resolve()
+            image = decode_image(base64.b64encode(image_path.read_bytes()).decode("ascii"), settings)
+            faces = pipeline.extract(image)
+            if len(faces) != 1:
+                raise ValueError(f"Reference image must contain exactly one detectable face: {image_path}")
+            reference_embeddings.setdefault(user_id, []).append(faces[0][0])
+    candidates = [(uid, uid, vectors) for uid, vectors in reference_embeddings.items()]
+    if not candidates:
+        raise ValueError("Reference manifest must include at least one valid, consented reference image.")
+
+    samples = 0
+    with manifest.open(newline="", encoding="utf-8") as file:
+        for row in csv.DictReader(file):
+            image_path = (manifest.parent / row["image_path"]).resolve()
+            image = decode_image(base64.b64encode(image_path.read_bytes()).decode("ascii"), settings)
+            faces = pipeline.extract(image)
+            expected_id = row["expected_user_id"].strip() or None
+            samples += 1
+            match = best_match(faces[0][0], candidates) if len(faces) == 1 else None
+            prediction_is_known = match is not None and match[2] >= threshold
+            predicted_id = match[0] if prediction_is_known and match is not None else None
+
+            record_outcome(counts, expected_id, predicted_id)
+    if samples == 0:
+        raise ValueError("Test manifest contains no evaluation samples.")
+
+    precision, recall, f1 = calculate_metrics(counts)
+    return {
+        "samples": samples,
+        "precision": precision,
+        "recall": recall,
+        "f1_score": f1,
+        "confusion_matrix": counts,
+        "threshold": threshold,
+        "source": manifest.name,
+        "reference_source": references_manifest.name,
+        "measured_at": datetime.now(timezone.utc).isoformat(),
+    }
