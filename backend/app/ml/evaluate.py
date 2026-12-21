@@ -86,3 +86,23 @@ def evaluate_manifest(manifest: Path, references_manifest: Path, model_dir: Path
         "reference_source": references_manifest.name,
         "measured_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Evaluate against a labeled, consented image manifest.")
+    parser.add_argument("manifest", type=Path, help="CSV columns: image_path,expected_user_id (empty means unknown)")
+    parser.add_argument("--references", type=Path, required=True, help="CSV columns: image_path,user_id")
+    parser.add_argument("--model-dir", type=Path, default=Path(get_settings().model_dir))
+    parser.add_argument("--threshold", type=float, default=get_settings().recognition_threshold)
+    parser.add_argument("--output", type=Path, default=Path("data/evaluation-results.json"))
+    args = parser.parse_args()
+    if not 0 <= args.threshold <= 1:
+        parser.error("--threshold must be between 0 and 1.")
+    result = evaluate_manifest(args.manifest, args.references, args.model_dir, args.threshold)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
