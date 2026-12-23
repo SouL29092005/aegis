@@ -187,3 +187,138 @@ async def recognize(
     )
     return {"faces": faces, "processing_ms": elapsed_ms, "event_id": event_id}
 
+
+@router.get(
+    "/recognition/history",
+    response_model=list[RecognitionEvent],
+    dependencies=[Depends(require_api_key)],
+)
+async def recognition_history(
+    request: Request, limit: int = 50
+) -> list[dict[str, object]]:
+    store, _ = get_runtime(request)
+    docs = (
+        await store.db.events.find(
+            {},
+            {
+                "_id": 0,
+                "event_id": 1,
+                "created_at": 1,
+                "status": 1,
+                "user_id": 1,
+                "name": 1,
+                "similarity": 1,
+                "face_count": 1,
+            },
+        )
+        .sort("created_at", -1)
+        .limit(max(1, min(limit, 200)))
+        .to_list()
+    )
+    return docs
+
+
+@router.get(
+    "/analytics",
+    response_model=AnalyticsResponse,
+    dependencies=[Depends(require_api_key)],
+)
+async def analytics(
+    request: Request, settings: Settings = Depends(get_settings)
+) -> dict[str, object]:
+    store, _ = get_runtime(request)
+    threshold_doc = await store.db.settings.find_one({"_id": "recognition_threshold"})
+    threshold = (
+        float(threshold_doc["value"])
+        if threshold_doc
+        else settings.recognition_threshold
+    )
+    total_users = await store.db.users.count_documents({})
+    total_events = await store.db.events.count_documents({})
+    known_events = await store.db.events.count_documents({"status": "known"})
+    unknown_events = await store.db.events.count_documents({"status": "unknown"})
+    recent = (
+        await store.db.events.find(
+            {},
+            {
+                "_id": 0,
+                "event_id": 1,
+                "created_at": 1,
+                "status": 1,
+                "user_id": 1,
+                "name": 1,
+                "similarity": 1,
+                "face_count": 1,
+            },
+        )
+        .sort("created_at", -1)
+        .limit(8)
+        .to_list()
+    )
+    since = datetime.now(timezone.utc) - timedelta(days=6)
+    daily_cursor = store.db.events.aggregate(
+        [
+            {"$match": {"created_at": {"$gte": since}}},
+            {
+                "$group": {
+                    "_id": {
+                        "$dateToString": {"format": "%Y-%m-%d", "date": "$created_at"}
+                    },
+                    "events": {"$sum": 1},
+                }
+            },
+            {"$sort": {"_id": 1}},
+        ]
+    )
+    activity = [
+        {"date": row["_id"], "events": row["events"]} async for row in daily_cursor
+    ]
+    latency = await store.db.events.aggregate(
+        [
+            {"$match": {"processing_ms": {"$exists": True}}},
+            {"$group": {"_id": None, "average": {"$avg": "$processing_ms"}}},
+        ]
+    ).to_list(1)
+    evaluation: dict[str, object] = {
+        "precision": None,
+        "recall": None,
+        "f1_score": None,
+        "confusion_matrix": None,
+        "measured_at": None,
+        "source": "No labeled test evaluation has been recorded. Live event counts are not accuracy metrics.",
+    }
+    results_file = (
+        Path(__file__).resolve().parents[2] / "data" / "evaluation-results.json"
+    )
+    if results_file.is_file():
+        try:
+            report = json.loads(results_file.read_text(encoding="utf-8"))
+            evaluation = {
+                "precision": report["precision"],
+                "recall": report["recall"],
+                "f1_score": report["f1_score"],
+                "confusion_matrix": report["confusion_matrix"],
+                "measured_at": report["measured_at"],
+                "source": f"Labeled evaluation · {report['samples']} samples · {report['source']}",
+            }
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            logger.exception(
+                "Could not read the generated evaluation report at %s", results_file
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Evaluation report is invalid.",
+            ) from exc
+    return {
+        "total_users": total_users,
+        "total_events": total_events,
+        "known_events": known_events,
+        "unknown_events": unknown_events,
+        "recent_activity": recent,
+        "activity_by_day": activity,
+        "average_latency_ms": round(latency[0]["average"], 2) if latency else None,
+        "threshold": threshold,
+        "evaluation": evaluation,
+    }
+
+
