@@ -9,6 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.config import Settings, get_settings
 from app.core.crypto import BiometricCipher
+from app.core.security import require_api_key
+from app.schemas.api import (
+    EnrollmentRequest,
+)
+from app.services.enrollment import enroll_user
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 def get_runtime(request: Request):
@@ -41,4 +46,15 @@ async def health(request: Request) -> dict[str, object]:
         "models": request.app.state.pipeline is not None,
         "biometric_operations": biometric_operations,
     }
+
+
+@router.post("/enrollment", response_model=PublicUser, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_api_key)])
+async def create_enrollment(
+    payload: EnrollmentRequest,
+    runtime=Depends(get_runtime),
+    settings: Settings = Depends(get_settings),
+    cipher: BiometricCipher = Depends(get_cipher),
+) -> dict[str, object]:
+    store, pipeline = runtime
+    return await enroll_user(payload, settings, store, pipeline, cipher)
 
