@@ -12,9 +12,12 @@ from app.core.crypto import BiometricCipher
 from app.core.security import require_api_key
 from app.ml.image import decode_image
 from app.schemas.api import (
+    AnalyticsResponse,
     EnrollmentRequest,
     PublicUser,
+    RecognitionEvent,
     RecognitionResponse,
+    ThresholdUpdate,
 )
 from app.services.enrollment import enroll_user
 from app.services.recognition import recognize_image
@@ -322,3 +325,49 @@ async def analytics(
     }
 
 
+@router.put("/analytics/threshold", dependencies=[Depends(require_api_key)])
+async def set_threshold(
+    payload: ThresholdUpdate,
+    request: Request,
+) -> dict[str, float]:
+    store, _ = get_runtime(request)
+    await store.db.settings.update_one(
+        {"_id": "recognition_threshold"},
+        {"$set": {"value": payload.threshold}},
+        upsert=True,
+    )
+    logger.info("Recognition threshold updated to %.3f", payload.threshold)
+    return {"threshold": payload.threshold}
+
+
+@router.get("/model/info", dependencies=[Depends(require_api_key)])
+async def model_info(
+    request: Request, settings: Settings = Depends(get_settings)
+) -> dict[str, object]:
+    detector_ready = (
+        request.app.state.model_path / "face_detection_yunet_2023mar.onnx"
+    ).is_file()
+    embedder_ready = (
+        request.app.state.model_path / "face_recognition_sface_2021dec.onnx"
+    ).is_file()
+    return {
+        "architecture": "OpenCV Zoo YuNet face detector + SFace face recognizer",
+        "detector": {"name": "YuNet", "pretrained": True, "ready": detector_ready},
+        "embedding_model": {
+            "name": "SFace",
+            "pretrained": True,
+            "ready": embedder_ready,
+            "embedding_dimensions": 128,
+        },
+        "database_ready": request.app.state.store is not None,
+        "matching": "Cosine similarity over normalized embeddings; per-enrollment samples are compared and the best score is used.",
+        "default_threshold": settings.recognition_threshold,
+        "weights_directory": str(request.app.state.model_path),
+        "dataset": "No dataset is bundled. Users are enrolled only from samples captured with explicit consent.",
+        "evaluation_method": "The CLI compares held-out labeled images against separate consented reference images; report identity-level precision, recall, F1, and confusion counts.",
+        "limitations": [
+            "Lighting, pose, occlusion, camera quality, and demographic variation can affect performance.",
+            "A similarity score is not a calibrated probability or proof of identity.",
+            "Threshold tuning requires a representative, consented, labeled validation dataset.",
+        ],
+    }
