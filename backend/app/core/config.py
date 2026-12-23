@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     recognition_threshold: float = Field(default=0.40, ge=0.0, le=1.0)
     consent_version: str = "1.0"
     log_level: str = "INFO"
+    duplicate_enrollment_threshold: float = 0.55
 
     @field_validator("frontend_origins")
     @classmethod
