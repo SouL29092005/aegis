@@ -127,3 +127,24 @@ async def get_user(user_id: str, request: Request) -> dict[str, object]:
         )
     return dict(doc, enrollment_status="active")
 
+
+@router.delete(
+    "/users/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_api_key)],
+)
+async def delete_user(user_id: str, request: Request) -> None:
+    store, _ = get_runtime(request)
+    result = await store.db.users.delete_one({"user_id": user_id})
+    if result.deleted_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Enrolled user not found."
+        )
+    await store.db.events.update_many(
+        {"user_id": user_id},
+        {
+            "$unset": {"user_id": "", "name": "", "similarity": ""},
+            "$set": {"status": "deleted"},
+        },
+    )
+
