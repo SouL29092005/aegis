@@ -10,10 +10,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from app.core.config import Settings, get_settings
 from app.core.crypto import BiometricCipher
 from app.core.security import require_api_key
+from app.ml.image import decode_image
 from app.schemas.api import (
     EnrollmentRequest,
+    PublicUser,
+    RecognitionResponse,
 )
 from app.services.enrollment import enroll_user
+from app.services.recognition import recognize_image
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 
@@ -147,4 +152,38 @@ async def delete_user(user_id: str, request: Request) -> None:
             "$set": {"status": "deleted"},
         },
     )
+
+
+@router.post(
+    "/recognition",
+    response_model=RecognitionResponse,
+    dependencies=[Depends(require_api_key)],
+)
+async def recognize(
+    request: Request,
+    payload: dict[str, str],
+    settings: Settings = Depends(get_settings),
+    cipher=Depends(get_cipher),
+):
+    store, pipeline = get_runtime(request)
+    encoded = payload.get("image")
+    if not encoded:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="An image field is required.",
+        )
+    image = decode_image(encoded, settings)
+    threshold_doc = await store.db.settings.find_one({"_id": "recognition_threshold"})
+    threshold = (
+        float(threshold_doc["value"])
+        if threshold_doc
+        else settings.recognition_threshold
+    )
+    started = time.perf_counter()
+    event_id, faces = await recognize_image(image, pipeline, store, cipher, threshold)
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+    await store.db.events.update_many(
+        {"event_id": event_id}, {"$set": {"processing_ms": elapsed_ms}}
+    )
+    return {"faces": faces, "processing_ms": elapsed_ms, "event_id": event_id}
 
