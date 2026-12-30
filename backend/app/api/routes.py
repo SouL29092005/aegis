@@ -259,7 +259,7 @@ async def analytics(
         .to_list()
     )
     since = datetime.now(timezone.utc) - timedelta(days=6)
-    daily_cursor = store.db.events.aggregate(
+    daily_cursor = await store.db.events.aggregate(
         [
             {"$match": {"created_at": {"$gte": since}}},
             {
@@ -276,12 +276,14 @@ async def analytics(
     activity = [
         {"date": row["_id"], "events": row["events"]} async for row in daily_cursor
     ]
-    latency = await store.db.events.aggregate(
+    latency_cursor = await store.db.events.aggregate(
         [
             {"$match": {"processing_ms": {"$exists": True}}},
             {"$group": {"_id": None, "average": {"$avg": "$processing_ms"}}},
         ]
-    ).to_list(1)
+    )
+
+    latency = await latency_cursor.to_list(1)
     evaluation: dict[str, object] = {
         "precision": None,
         "recall": None,
