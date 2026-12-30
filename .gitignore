@@ -14,3 +14,5 @@ backend/evaluation-results.json
 backend/data/
 .DS_Store
 tests
+.vscode
+frontend/src/test
