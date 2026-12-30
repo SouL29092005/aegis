@@ -8,6 +8,8 @@ import {
   Moon,
   ShieldCheck,
   Sun,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 
@@ -45,6 +47,7 @@ export function AppShell() {
     localStorage.getItem("aegis-theme") === "light" ? "light" : "dark",
   );
   const [apiKey, setApiKey] = useState("");
+  const [showApiKey, setShowApiKey] = useState(false);
   const location = useLocation();
   const page = titles[location.pathname] ?? titles["/"];
   useEffect(
@@ -158,14 +161,25 @@ export function AppShell() {
             <label className="field-label" htmlFor="api-key">
               X-API-Key
             </label>
-            <input
-              id="api-key"
-              className="text-input"
-              type="password"
-              autoComplete="off"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-            />
+            <div className="password-input-wrapper">
+              <input
+                id="api-key"
+                className="text-input"
+                type={showApiKey ? "text" : "password"}
+                autoComplete="off"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+              />
+
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowApiKey((prev) => !prev)}
+                aria-label={showApiKey ? "Hide API key" : "Show API key"}
+              >
+                {showApiKey ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
             <div className="modal-actions">
               <button
                 type="button"
